@@ -97,6 +97,116 @@ so:
 $ inventree-part-import parts.csv
 ```
 
+## Supplier Setup
+
+Each supplier is configured once with `inventree-part-import --configure <supplier>`, which
+prompts for its settings and saves them to [`suppliers.yaml`](#suppliersyaml) in your config
+directory. Press Enter at a prompt to accept the default shown in brackets. Optional fields
+with an empty default (`[]`) can be left blank this way.
+
+`currency`, `language` and `location` come from [`config.yaml`](#configyaml) unless you
+override them per supplier in `suppliers.yaml`.
+
+> [!WARNING]
+> `suppliers.yaml` stores API keys and passwords in plain text. Keep it private and never
+> commit it (the config directory's `.gitignore` already excludes it).
+
+### DigiKey
+
+1. Sign in to the [DigiKey API portal](https://developer.digikey.com) and create an
+   organization if you don't have one.
+2. Create a [**Production App**](https://developer.digikey.com/documentation?atab=tab_link_3)
+   and enable the **ProductInformation V4** API for it. **A Sandbox app will not work.**
+   The OAuth callback URL isn't used by this tool (it uses the client-credentials flow), so
+   any value such as `https://localhost` is fine.
+3. Copy the app's **Client ID** and **Client Secret**, then run:
+
+   ```console
+   $ inventree-part-import --configure digikey
+   ```
+
+   | Prompt | Value |
+   | --- | --- |
+   | `client_id` | Client ID from the portal |
+   | `client_secret` | Client Secret from the portal |
+
+DigiKey only accepts some currencies, languages and locations; an unsupported value in
+`config.yaml` makes setup fail with a message naming it.
+
+### Mouser
+
+1. Request a **Search API** key from the [Mouser API Hub](https://www.mouser.com/api-hub/).
+2. Run:
+
+   ```console
+   $ inventree-part-import --configure mouser
+   ```
+
+   | Prompt | Value |
+   | --- | --- |
+   | `api_key` | Your Mouser Search API key |
+   | `browser_cookies` | Leave blank unless you use scraping (see below) |
+   | `locale_url` | Press Enter for `www.mouser.com`, or your regional Mouser domain |
+
+**Using Mouser without scraping:** set `scraping: false` in `config.yaml` and leave
+`browser_cookies` blank. Mouser then uses only the official API: stock, pricing,
+description and datasheet still import, but part parameters and the category path can't be
+retrieved, so you'll pick the category yourself.
+
+**Using Mouser with scraping:** if Mouser blocks the scraper, set `browser_cookies` to the
+name of a browser you've visited mouser.com in (for example `firefox` or `chrome`) so its
+cookies are reused.
+
+### McMaster-Carr
+
+McMaster-Carr's API uses a client certificate (mTLS) plus a username and password. You need:
+
+- The approved `.pfx` client certificate McMaster-Carr issued you, and its import password
+- Your McMaster-Carr API username and password
+
+1. **Convert the certificate to PEM.** This tool can't read `.pfx` files directly. Convert
+   it with OpenSSL, which keeps the certificate and private key in one file:
+
+   ```console
+   $ openssl pkcs12 -in mcmaster.pfx -out mcmaster.pem -nodes
+   ```
+
+   On Windows, OpenSSL ships with Git for Windows:
+
+   ```powershell
+   & "C:\Program Files\Git\usr\bin\openssl.exe" pkcs12 -in C:\path\to\mcmaster.pfx -out C:\path\to\mcmaster.pem -nodes
+   ```
+
+   OpenSSL asks for the `.pfx` import password. If it fails with an "unsupported algorithm"
+   error, run it again with `-legacy` added.
+
+   > [!WARNING]
+   > `-nodes` writes the private key without a password. Keep `mcmaster.pem` private and
+   > out of version control.
+
+2. **Configure the supplier:**
+
+   ```console
+   $ inventree-part-import --configure mcmaster
+   ```
+
+   | Prompt | Value |
+   | --- | --- |
+   | `cert` | Full path to `mcmaster.pem` |
+   | `username` | Your API username |
+   | `password` | Your API password |
+   | `currency` | Press Enter for `USD` |
+
+3. **Test it** with a single part number:
+
+   ```console
+   $ inventree-part-import 90600A134
+   ```
+
+   The first lookup of a part subscribes you to that product in McMaster-Carr's system.
+   Product data is cached in `./data/mcmaster.duckdb`, relative to the directory you run the
+   command from. See [Bulk Sync to DuckDB](#bulk-sync-to-duckdb) to fetch many parts at once.
+
 ## Configuration
 
 ### `inventree.yaml`
@@ -140,17 +250,7 @@ These can be set via the CLI like so: `inventree-part-import --configure <suppli
 
 #### McMaster-Carr
 
-McMaster-Carr uses a complex authentication flow involving **mTLS (mutual TLS)** and a **Bearer token**.
-
-To use the McMaster-Carr API, you need:
-1.  **Client Certificate**: An approved `.pfx` certificate provided by McMaster-Carr. You **must** convert this to a `.pem` format (e.g., using OpenSSL) for use with this tool.
-2.  **API Credentials**: A username and password provided by McMaster-Carr.
-
-Configure McMaster-Carr via the CLI: `inventree-part-import --configure mcmaster`.
-You will be prompted for:
-- `cert`: Path to your `.pem` certificate file.
-- `username`: Your McMaster-Carr API username.
-- `password`: Your McMaster-Carr API password.
+See [Supplier Setup: McMaster-Carr](#mcmaster-carr) for credentials and certificate setup.
 
 **Note**: This integration uses a two-stage process. Data is first synced from the API to a local **DuckDB** database (located at `./data/mcmaster.duckdb`) using **dlt**. This ensures that product details and your "subscription" status for parts are persisted even if the import to InvenTree fails.
 
@@ -171,13 +271,11 @@ This is useful for pre-populating a local cache or maintaining a local product d
 
 #### DigiKey
 
-Register a [**Production App**](https://developer.digikey.com/documentation?atab=tab_link_3) on the [Digikey API portal](https://developer.digikey.com) and enable the "ProductInformation V4" API for it.
-
-**Using a Sandbox app will not work.**
+See [Supplier Setup: DigiKey](#digikey).
 
 #### Mouser
 
-Request a **Search API** key from the [Mouser API Hub](https://www.mouser.com/api-hub/).
+See [Supplier Setup: Mouser](#mouser).
 
 #### TME
 
