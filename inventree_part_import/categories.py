@@ -183,6 +183,12 @@ def setup_categories_and_parameters(inventree_api: InvenTreeAPI):
                 ignore.add(category_slug)
                 category_map.pop(category_slug)
 
+    # Full paths are always unique, so categories whose name is shared with another
+    # category (and was dropped above) are still reachable, e.g. 'mechanical/hardware'
+    for category in categories.values():
+        if not (category.structural or category.ignore):
+            category_map["/".join(category.path).lower()] = category
+
     parameter_map: dict[str, list[Parameter]] = {}
     for parameter in parameters.values():
         for alias in (*parameter.aliases, parameter.name):

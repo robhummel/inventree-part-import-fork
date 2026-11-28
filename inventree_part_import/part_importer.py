@@ -374,11 +374,37 @@ class PartImporter:
                     self.categories.add(category)
                 return category
 
-            name = prompt_input("category name")
-            if (category := self.category_map.get(name.lower())) and category.name == name:
-                return category
-            warning(f"category '{name}' does not exist")
+            entry = prompt_input("category name or path (e.g. Mechanical/Hardware)")
+            matches = self.find_categories(entry)
+            if len(matches) == 1:
+                return matches[0]
+            if matches:
+                paths = ", ".join(sorted(" / ".join(category.path) for category in matches))
+                warning(f"'{entry}' matches several categories: {paths}")
+                hint("enter more of the path to pick one")
+            else:
+                warning(f"category '{entry}' does not exist")
             prompt("select category")
+
+    def find_categories(self, entry: str) -> list[Category]:
+        """Find categories by name or by path, matched from the end of the path.
+
+        Case-insensitive; '/' or '\\' separate path levels. 'Hardware',
+        'Mechanical/Hardware' and 'mechanical / hardware' all find 'Mechanical/Hardware'.
+        An exact full path wins over categories that only end with it.
+        """
+        segments = [segment.strip().lower() for segment in re.split(r"[/\\]", entry)]
+        segments = [segment for segment in segments if segment]
+        if not segments:
+            return []
+
+        matches = [
+            category
+            for category in self.categories
+            if [name.lower() for name in category.path[-len(segments) :]] == segments
+        ]
+        exact = [category for category in matches if len(category.path) == len(segments)]
+        return exact if len(exact) == 1 else matches
 
     def setup_price_breaks(self, supplier_part: SupplierPart, api_part: ApiPart):
         price_breaks: dict[int | float, SupplierPriceBreak] = {
