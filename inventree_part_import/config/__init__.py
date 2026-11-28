@@ -372,7 +372,10 @@ def load_suppliers_config(suppliers: dict[str, Supplier], setup: bool = True):
                             )
                             hint(f"you might want to reorder them in '{SUPPLIERS_CONFIG}'")
                     previous_supplier = (id, supplier)
-                    suppliers_config_data[id] = update_supplier_config(supplier, supplier_config)
+                    if setup:
+                        suppliers_config_data[id] = update_supplier_config(
+                            supplier, supplier_config
+                        )
                     suppliers_out[id] = supplier
 
         except MarkedYAMLError as e:
@@ -425,14 +428,16 @@ def update_supplier_config(
         else:
             new_supplier_config[name] = None
 
-    if force_update or None in new_supplier_config.values():
-        if new_supplier_config:
-            prompt(f"setup {supplier.name} configuration")
-            for name, default in new_supplier_config.items():
-                new_supplier_config[name] = input_default(name, default)
-        success(f"setup {supplier.name} configuration!")
+    prompted = force_update or None in new_supplier_config.values()
+    if prompted and new_supplier_config:
+        prompt(f"setup {supplier.name} configuration")
+        for name, default in new_supplier_config.items():
+            new_supplier_config[name] = input_default(name, default)
 
     supplier.setup(**new_supplier_config, **used_global_settings)
+
+    if prompted:
+        success(f"setup {supplier.name} configuration!")
 
     return {**supplier_config, **new_supplier_config}
 

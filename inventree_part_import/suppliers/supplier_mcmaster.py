@@ -12,6 +12,18 @@ from ..retries import setup_session
 from .base import ApiPart, Supplier, SupplierSupportLevel, money2float
 
 
+def normalize_path(path: str) -> Path:
+    """Strip whitespace and one pair of surrounding quotes, then expand '~'.
+
+    Windows' "Copy as path" wraps paths in double quotes, which would otherwise be
+    taken as part of the file name.
+    """
+    path = path.strip()
+    if len(path) >= 2 and path[0] == path[-1] and path[0] in {'"', "'"}:
+        path = path[1:-1].strip()
+    return Path(path).expanduser()
+
+
 @dlt.source
 def mcmaster_source(api: "McMasterApi", part_numbers: list[str]):
     """dlt source for McMaster-Carr product data."""
@@ -44,7 +56,24 @@ class McMaster(Supplier):
 
     def setup(self, *, cert: str, username: str, password: str, currency: str = "USD", **kwargs: Any):
         self.currency = currency
-        self.api = McMasterApi(cert, username, password)
+        cert_path = normalize_path(cert)
+        if cert_path.suffix.lower() in {".pfx", ".p12"}:
+            self.load_error(
+                f"certificate '{cert_path}' is a .pfx file: convert it to .pem first with "
+                "'uv run scripts/pfx_to_pem.py' (see README)"
+            )
+        if not cert_path.is_file():
+            self.load_error(f"certificate not found at '{cert_path}'")
+        try:
+            self.api = McMasterApi(str(cert_path), username, password)
+        except HTTPError as e:
+            if e.response is None or e.response.status_code != 401:
+                raise
+            detail = e.response.text.strip()[:200]
+            self.load_error(
+                "login rejected (401 Unauthorized): check your API username and password"
+                + (f" (McMaster-Carr says: {detail})" if detail else "")
+            )
         self.db_path = Path("data") / "mcmaster.duckdb"
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
 

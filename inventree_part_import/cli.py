@@ -27,6 +27,7 @@ from .config import (
     update_supplier_config,
     load_suppliers_config,
 )
+from .exceptions import SupplierLoadError
 from .inventree_helpers import get_category, get_category_parts
 from .part_importer import ImportResult, PartImporter
 from .suppliers import get_suppliers, setup_supplier_companies
@@ -47,6 +48,8 @@ def handle_errors(func: Callable[P, None]) -> Callable[P, None]:
             func(*args, **kwargs)
         except KeyboardInterrupt:
             error("Aborting Execution! (KeyboardInterrupt)", prefix="")
+        except SupplierLoadError as e:
+            error(f"failed to set up {e.supplier} ({e.message})", prefix="FATAL: ")
         except Timeout as e:
             error(f"connection timed out ({e})", prefix="FATAL: ")
         except ConnectionError as e:
@@ -185,7 +188,7 @@ def inventree_part_import(
         return
 
     if configure:
-        _, available_suppliers = get_suppliers(reload=True)
+        _, available_suppliers = get_suppliers(reload=True, setup=False)
         supplier_object = available_suppliers[configure]
         with update_config_file(SUPPLIERS_CONFIG) as suppliers_config:
             supplier_config: dict[str, Any] = suppliers_config.get(configure) or {}
