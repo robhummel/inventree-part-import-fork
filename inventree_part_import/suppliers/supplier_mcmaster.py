@@ -53,6 +53,11 @@ def mcmaster_source(api: "McMasterApi", part_numbers: list[str]):
 
 class McMaster(Supplier):
     SUPPORT_LEVEL = SupplierSupportLevel.OFFICIAL_API
+    SETUP_PROMPTS = {
+        "cert": "cert path (.pem)",
+        "username": "website username",
+        "password": "website password",
+    }
 
     def setup(self, *, cert: str, username: str, password: str, currency: str = "USD", **kwargs: Any):
         self.currency = currency
@@ -71,7 +76,8 @@ class McMaster(Supplier):
                 raise
             detail = e.response.text.strip()[:200]
             self.load_error(
-                "login rejected (401 Unauthorized): check your API username and password"
+                "login rejected (401 Unauthorized): check your mcmaster.com website "
+                "username and password"
                 + (f" (McMaster-Carr says: {detail})" if detail else "")
             )
         self.db_path = Path("data") / "mcmaster.duckdb"
@@ -230,7 +236,6 @@ class McMasterApi:
             raise FileNotFoundError(cert)
             
         self.session.cert = cert
-        self.session.verify = False
         self.token = None
         self._login()
 

@@ -432,7 +432,8 @@ def update_supplier_config(
     if prompted and new_supplier_config:
         prompt(f"setup {supplier.name} configuration")
         for name, default in new_supplier_config.items():
-            new_supplier_config[name] = input_default(name, default)
+            label = supplier.SETUP_PROMPTS.get(name, name)
+            new_supplier_config[name] = input_default(label, default)
 
     supplier.setup(**new_supplier_config, **used_global_settings)
 

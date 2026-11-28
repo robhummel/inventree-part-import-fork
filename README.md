@@ -162,7 +162,7 @@ cookies are reused.
 McMaster-Carr's API uses a client certificate (mTLS) plus a username and password. You need:
 
 - The approved `.pfx` client certificate McMaster-Carr issued you, and its import password
-- Your McMaster-Carr API username and password
+- Your mcmaster.com website username and password (the account the certificate was issued for)
 
 1. **Convert the certificate to PEM.** This tool can't read `.pfx` files directly. From the
    repository root, run the included converter, which works the same on Windows, macOS and
@@ -198,10 +198,15 @@ McMaster-Carr's API uses a client certificate (mTLS) plus a username and passwor
 
    | Prompt | Value |
    | --- | --- |
-   | `cert` | Full path to `mcmaster.pem` |
-   | `username` | Your API username |
-   | `password` | Your API password |
+   | `cert path (.pem)` | Full path to `mcmaster.pem` (quotes are fine) |
+   | `website username` | The username you sign in to mcmaster.com with |
+   | `website password` | Your mcmaster.com website password |
    | `currency` | Press Enter for `USD` |
+
+   McMaster-Carr's API logs in with your **mcmaster.com website account**, the one the
+   certificate was issued for. It is not a separate API password, and not the `.pfx`
+   import password. These are saved in `suppliers.yaml` as `cert`, `username` and
+   `password`.
 
 3. **Test it** with a single part number:
 

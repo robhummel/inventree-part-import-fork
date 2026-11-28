@@ -100,6 +100,9 @@ class SupplierSupportLevel(IntEnum):
 
 class Supplier:
     SUPPORT_LEVEL: SupplierSupportLevel
+    # Optional labels shown when prompting for setup parameters, keyed by parameter name.
+    # The parameter name is still used as the key in suppliers.yaml.
+    SETUP_PROMPTS: dict[str, str] = {}
 
     def setup(self, **kwargs: Any):
         pass
