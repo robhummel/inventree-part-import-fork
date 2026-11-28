@@ -52,7 +52,7 @@ class DigiKey(Supplier):
         if not (result := self.digikey_api.keyword_search(search_term, limit=self.limit)):
             return [], 0
 
-        if exact_matches := result["ExactMatches"]:
+        if exact_matches := result.get("ExactMatches"):
             if len(exact_matches) == 1:
                 return [self.get_api_part(exact_matches[0])], 1
             else:
@@ -60,10 +60,11 @@ class DigiKey(Supplier):
 
         products = [
             product
-            for product in result["Products"]
-            if product["ManufacturerProductNumber"].lower().startswith(search_term.lower())
+            for product in result.get("Products") or []
+            if product.get("ManufacturerProductNumber", "").lower().startswith(search_term.lower())
         ]
-        return list(map(self.get_api_part, products)), result["ProductsCount"]
+        # DigiKey omits ProductsCount from some responses (e.g. when nothing matches)
+        return list(map(self.get_api_part, products)), result.get("ProductsCount", len(products))
 
     def get_api_part(self, product_details: dict[str, Any], digikey_part_number: str | None = None):
         if digikey_part_number:
