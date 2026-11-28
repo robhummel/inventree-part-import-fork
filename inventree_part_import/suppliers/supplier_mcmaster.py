@@ -1,15 +1,14 @@
 import os
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 import dlt
 import duckdb
 from error_helper import error, info
-from requests import Session
 from requests.exceptions import HTTPError
 
 from ..retries import setup_session
-from .base import ApiPart, Supplier, SupplierSupportLevel, money2float
+from .base import ApiPart, Supplier, SupplierSupportLevel
 
 
 def normalize_path(path: str) -> Path:
@@ -88,10 +87,15 @@ class McMaster(Supplier):
         db_path = Path(db_path)
         db_path.parent.mkdir(parents=True, exist_ok=True)
 
+        # Keep dlt's pipeline state (including its copy of the table schema) next to the
+        # database it describes. With dlt's default global state, using a second database
+        # (--db-path, or running from another directory) could load against a schema that
+        # database doesn't have, and fail.
         pipeline = dlt.pipeline(
             pipeline_name="mcmaster_pipeline",
             destination="duckdb",
             dataset_name="mcmaster_data",
+            pipelines_dir=str(db_path.parent.absolute() / ".dlt_pipelines"),
         )
 
         # Configure DuckDB destination path
@@ -122,89 +126,44 @@ class McMaster(Supplier):
     def search(self, search_term: str) -> tuple[list[ApiPart], int]:
         # Stage 1: API to DuckDB via dlt
         sync_results = self.sync([search_term])
-        if not sync_results.get(search_term) is True:
+        if sync_results.get(search_term) is not True:
             return [], 0
 
         # Stage 2: DuckDB to ApiPart
         with duckdb.connect(str(self.db_path)) as conn:
-            # Reconstruct product data from DuckDB
-            product_rows = conn.execute(
-                "SELECT * FROM mcmaster_data.products WHERE part_number = ?", 
-                [search_term]
-            ).df()
-            
-            if product_rows.empty:
-                return [], 0
-            
-            # dlt might have flattened specifications, but we want the original-ish structure
-            # if we can, or at least enough to satisfy get_api_part.
-            # Since we yield the raw dict to dlt, we can fetch it back.
-            product = product_rows.to_dict("records")[0]
-            
-            # Fetch price breaks
-            price_rows = conn.execute(
-                "SELECT * FROM mcmaster_data.prices WHERE part_number = ?",
-                [search_term]
-            ).df()
-            price_data = price_rows.to_dict("records")
+            product = read_product(conn, search_term)
+        if product is None:
+            return [], 0
+        return [self.get_api_part(**product)], 1
 
-        api_part = self.get_api_part(product, price_data)
-        return [api_part], 1
-
-    def get_api_part(self, product: dict[str, Any], price_data: list[dict[str, Any]]):
+    def get_api_part(
+        self,
+        product: dict[str, Any],
+        price_data: list[dict[str, Any]],
+        parameters: dict[str, str],
+        links: dict[str, str],
+    ):
         part_number = product["part_number"]
-        
-        price_breaks = {}
+
+        price_breaks: dict[int, float] = {}
         packaging = ""
-        if price_data:
-            for entry in price_data:
-                price_breaks[entry["minimum_quantity"]] = float(entry["amount"])
-                if not packaging:
-                    packaging = entry.get("unit_of_measure", "")
-
-        # Extract specifications
-        # dlt might have flattened these if they were a list of dicts.
-        # However, for a single record 'merge' it usually keeps them if possible 
-        # or flattens into separate tables. 
-        # For simplicity in this two-stage, we rely on the fact that dlt-duckdb
-        # allows querying the data back.
-        
-        # Note: dlt flattens nested lists into child tables by default.
-        # We might need to query 'mcmaster_data.products__specifications'
-        parameters = {}
-        with duckdb.connect(str(self.db_path)) as conn:
-            spec_rows = conn.execute(
-                "SELECT attribute, values FROM mcmaster_data.products__specifications "
-                "WHERE _dlt_parent_id = ?",
-                [product["_dlt_id"]]
-            ).fetchall()
-            for attr, vals in spec_rows:
-                # dlt might store 'values' as a JSON string or in another child table
-                # if it's a list of strings.
-                if isinstance(vals, str):
-                    parameters[attr] = vals
-                else:
-                    parameters[attr] = str(vals)
-
-            # Extract links
-            links = {}
-            link_rows = conn.execute(
-                "SELECT key, value FROM mcmaster_data.products__links "
-                "WHERE _dlt_parent_id = ?",
-                [product["_dlt_id"]]
-            ).fetchall()
-            links = {key: val for key, val in link_rows}
+        for entry in price_data:
+            if entry.get("minimum_quantity") is None or entry.get("amount") is None:
+                continue
+            price_breaks[int(entry["minimum_quantity"])] = float(entry["amount"])
+            if not packaging:
+                packaging = entry.get("unit_of_measure") or ""
 
         image_url = ""
         datasheet_url = ""
         if image_path := links.get("Image"):
             image_url = f"{McMasterApi.BASE_URL}{image_path}"
-        
+
         if ds_path := links.get("Datasheet") or links.get("Data Sheet"):
             datasheet_url = f"{McMasterApi.BASE_URL}{ds_path}"
 
         return ApiPart(
-            description=product.get("detail_description", ""),
+            description=product.get("detail_description") or "",
             image_url=image_url or None,
             datasheet_url=datasheet_url or None,
             supplier_link=f"https://www.mcmaster.com/{part_number}",
@@ -214,12 +173,94 @@ class McMaster(Supplier):
             MPN=part_number,
             quantity_available=True if product.get("product_status") == "Active" else 0,
             packaging=packaging,
-            category_path=[product.get("family_description", "")],
+            category_path=[product.get("family_description") or ""],
             parameters=parameters,
             price_breaks=price_breaks,
             currency=self.currency,
             session=self.api.session,
         )
+
+
+SCHEMA = "mcmaster_data"
+
+
+def _columns(conn: duckdb.DuckDBPyConnection, table: str) -> set[str]:
+    """Column names of a table in the dlt dataset (empty if the table doesn't exist).
+
+    dlt only creates a table once it has data for it, e.g. there's no links table until
+    a product with links has been synced.
+    """
+    rows = conn.execute(
+        "SELECT column_name FROM information_schema.columns "
+        "WHERE table_schema = ? AND table_name = ?",
+        [SCHEMA, table],
+    ).fetchall()
+    return {row[0] for row in rows}
+
+
+def _fetch_dicts(conn: duckdb.DuckDBPyConnection, sql: str, params: list[Any]):
+    cursor = conn.execute(sql, params)
+    names = [column[0] for column in cursor.description or []]
+    return [dict(zip(names, row)) for row in cursor.fetchall()]
+
+
+def read_product(conn: duckdb.DuckDBPyConnection, part_number: str) -> dict[str, Any] | None:
+    """Read a synced product back from DuckDB as keyword arguments for get_api_part.
+
+    dlt stores nested lists in child tables: products__specifications (one row per
+    attribute), products__specifications__values (one row per value) and products__links.
+    """
+    if not _columns(conn, "products"):
+        return None
+    products = _fetch_dicts(
+        conn, f"SELECT * FROM {SCHEMA}.products WHERE part_number = ? LIMIT 1", [part_number]
+    )
+    if not products:
+        return None
+    product = products[0]
+    product_id = product["_dlt_id"]
+
+    # Prices use append, so every sync adds a copy: only read the latest load
+    price_data: list[dict[str, Any]] = []
+    if _columns(conn, "prices"):
+        price_data = _fetch_dicts(
+            conn,
+            f"SELECT * FROM {SCHEMA}.prices WHERE part_number = ? AND _dlt_load_id = "
+            f"(SELECT max(_dlt_load_id) FROM {SCHEMA}.prices WHERE part_number = ?)",
+            [part_number, part_number],
+        )
+
+    parameters: dict[str, str] = {}
+    spec_columns = _columns(conn, "products__specifications")
+    if "attribute" in spec_columns:
+        # A list of values goes to a child table; a single value stays in a "values" column
+        value_sources: list[str] = []
+        if _columns(conn, "products__specifications__values"):
+            value_sources.append(
+                f"(SELECT string_agg(CAST(v.value AS VARCHAR), ', ' ORDER BY v._dlt_list_idx) "
+                f"FROM {SCHEMA}.products__specifications__values v "
+                "WHERE v._dlt_parent_id = s._dlt_id)"
+            )
+        if "values" in spec_columns:
+            value_sources.append('CAST(s."values" AS VARCHAR)')
+        values_sql = f"COALESCE({', '.join(value_sources)})" if value_sources else "NULL"
+        rows = conn.execute(
+            f"SELECT s.attribute, {values_sql} FROM {SCHEMA}.products__specifications s "
+            "WHERE s._dlt_parent_id = ? ORDER BY s._dlt_list_idx",
+            [product_id],
+        ).fetchall()
+        parameters = {attribute: value for attribute, value in rows if attribute and value}
+
+    links: dict[str, str] = {}
+    if {"key", "value"} <= _columns(conn, "products__links"):
+        rows = conn.execute(
+            f"SELECT key, value FROM {SCHEMA}.products__links WHERE _dlt_parent_id = ? "
+            "ORDER BY _dlt_list_idx",
+            [product_id],
+        ).fetchall()
+        links = {key: value for key, value in rows if key and value}
+
+    return {"product": product, "price_data": price_data, "parameters": parameters, "links": links}
 
 
 class McMasterApi:
