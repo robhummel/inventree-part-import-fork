@@ -496,8 +496,10 @@ def input_default(prompt: str, default_value: str | None = None):
     suffix = "" if default_value is None else f" [{default_value}]"
     while True:
         value = prompt_input(f"{prompt}{suffix}")
-        if value or default_value:
-            return value or default_value
+        if value:
+            return value
+        if default_value is not None:
+            return default_value
 
 
 _new_configuration_hint = True
