@@ -164,25 +164,31 @@ McMaster-Carr's API uses a client certificate (mTLS) plus a username and passwor
 - The approved `.pfx` client certificate McMaster-Carr issued you, and its import password
 - Your McMaster-Carr API username and password
 
-1. **Convert the certificate to PEM.** This tool can't read `.pfx` files directly. Convert
-   it with OpenSSL, which keeps the certificate and private key in one file:
+1. **Convert the certificate to PEM.** This tool can't read `.pfx` files directly. From the
+   repository root, run the included converter, which works the same on Windows, macOS and
+   Linux:
 
    ```console
-   $ openssl pkcs12 -in mcmaster.pfx -out mcmaster.pem -nodes
+   $ uv run scripts/pfx_to_pem.py path/to/mcmaster.pfx
    ```
 
-   On Windows, OpenSSL ships with Git for Windows:
+   It asks for the `.pfx` import password (the password that protects the certificate file,
+   usually not your API password) and writes `mcmaster.pem` next to the `.pfx`. Use
+   `-o <path>` to choose another location, or `--force` to overwrite an existing file.
+   `uv` installs the `cryptography` package it needs on the fly.
 
-   ```powershell
-   & "C:\Program Files\Git\usr\bin\openssl.exe" pkcs12 -in C:\path\to\mcmaster.pfx -out C:\path\to\mcmaster.pem -nodes
+   McMaster-Carr certificates often use old RC2-40 encryption, which OpenSSL 3 rejects
+   unless its legacy provider is installed (Git for Windows' copy usually doesn't have it).
+   The script reads these files without OpenSSL. If you'd rather use OpenSSL and it has the
+   legacy provider:
+
+   ```console
+   $ openssl pkcs12 -legacy -in mcmaster.pfx -out mcmaster.pem -nodes
    ```
-
-   OpenSSL asks for the `.pfx` import password. If it fails with an "unsupported algorithm"
-   error, run it again with `-legacy` added.
 
    > [!WARNING]
-   > `-nodes` writes the private key without a password. Keep `mcmaster.pem` private and
-   > out of version control.
+   > The `.pem` file contains your private key without a password. Keep it private and out
+   > of version control.
 
 2. **Configure the supplier:**
 
