@@ -1,5 +1,8 @@
 # Strategy
 
+Goal: import parts from suppliers (DigiKey, Mouser, LCSC, McMaster-Carr and others) into InvenTree from the command
+line. This fork exists to add McMaster-Carr.
+
 How this project should end up (**Planned setup**) and what is actually in place today (**Current setup**). When a
 planned item is built, move it down to Current setup; the step's detail goes to `DONE.md`. Open work is in
 `NEXT-STEPS.md`.
